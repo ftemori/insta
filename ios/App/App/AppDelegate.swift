@@ -44,85 +44,273 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
     }
 }
 
-/// The app's screen: one web page per tab (Home, Messages, Search, Profile).
-/// Each tab keeps its page loaded, so switching tabs is instant and keeps your place,
-/// like the real app. All tabs share one login.
-final class TabsViewController: UIViewController, WKScriptMessageHandler, WKNavigationDelegate, WKUIDelegate {
-    private static let base = "https://www.instagram.com"
-    private static let userAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.6 Mobile/15E148 Safari/604.1"
-    private static let startPaths = ["home": "/?variant=following", "messages": "/direct/inbox/", "search": "/explore/search/", "profile": "/"]
-    private static let allowedHosts = ["instagram.com", "cdninstagram.com", "fbcdn.net", "facebook.com", "fbsbx.com", "facebook.net"]
+/// The app's screen: a real iOS tab bar (Liquid Glass on iOS 26+) with one page per tab
+/// (Home, Messages, Search, Profile). Each tab keeps its page loaded, so switching is
+/// instant and keeps your place. All tabs share one login.
+final class TabsViewController: UITabBarController, UITabBarControllerDelegate {
+    static let base = "https://www.instagram.com"
+    static let userAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.6 Mobile/15E148 Safari/604.1"
+    static let allowedHosts = ["instagram.com", "cdninstagram.com", "fbcdn.net", "facebook.com", "fbsbx.com", "facebook.net"]
 
-    private let processPool = WKProcessPool()
-    private var webViews: [String: WKWebView] = [:]
-    private var currentTab = "home"
-    private var scriptSource = ""
+    private static let tabs: [(id: String, label: String, icon: String, selected: String)] = [
+        ("home", "Home", "house", "house.fill"),
+        ("messages", "Nachrichten", "paperplane", "paperplane.fill"),
+        ("search", "Suche", "magnifyingglass", "magnifyingglass"),
+        ("profile", "Profil", "person.crop.circle", "person.crop.circle.fill"),
+    ]
+
+    let processPool = WKProcessPool()
+    private(set) lazy var scriptSource: String = {
+        guard let url = Bundle.main.url(forResource: "inject", withExtension: "js", subdirectory: "public"),
+              let source = try? String(contentsOf: url, encoding: .utf8) else { return "" }
+        return source
+    }()
+    private var pages: [String: WebTabViewController] = [:]
+    private var avatarURL = ""
+    private let tapFeedback = UISelectionFeedbackGenerator()
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        delegate = self
+        view.backgroundColor = .systemBackground
+        tabBar.tintColor = .label
+        let symbolConfig = UIImage.SymbolConfiguration(pointSize: 19, weight: .medium)
+        viewControllers = Self.tabs.map { tab in
+            let page = WebTabViewController(tab: tab.id, owner: self)
+            pages[tab.id] = page
+            let nav = UINavigationController(rootViewController: page)
+            let item = UITabBarItem(title: nil,
+                                    image: UIImage(systemName: tab.icon, withConfiguration: symbolConfig),
+                                    selectedImage: UIImage(systemName: tab.selected, withConfiguration: symbolConfig))
+            item.accessibilityLabel = tab.label
+            nav.tabBarItem = item
+            return nav
+        }
+        if #available(iOS 26.0, *) {
+            tabBarMinimizeBehavior = .onScrollDown
+        }
+        // Load Home right away; the other tabs load the first time you open them.
+        pages["home"]?.loadViewIfNeeded()
+    }
+
+    func tabBarController(_ tabBarController: UITabBarController, shouldSelect viewController: UIViewController) -> Bool {
+        tapFeedback.selectionChanged()
+        if viewController === selectedViewController,
+           let page = (viewController as? UINavigationController)?.viewControllers.first as? WebTabViewController {
+            page.retap()
+        }
+        return true
+    }
+
+    func tabBarController(_ tabBarController: UITabBarController, didSelect viewController: UIViewController) {
+        current?.applyChrome(animated: false)
+    }
+
+    var current: WebTabViewController? {
+        (selectedViewController as? UINavigationController)?.viewControllers.first as? WebTabViewController
+    }
+
+    func select(tab: String) {
+        guard let index = Self.tabs.firstIndex(where: { $0.id == tab }) else { return }
+        selectedIndex = index
+        current?.applyChrome(animated: false)
+    }
+
+    func setTabBarVisible(_ visible: Bool, animated: Bool) {
+        if #available(iOS 18.0, *) {
+            if isTabBarHidden == visible { setTabBarHidden(!visible, animated: animated) }
+        } else {
+            tabBar.isHidden = !visible
+        }
+    }
+
+    func setUnread(_ count: String) {
+        let item = viewControllers?[1].tabBarItem
+        item?.badgeValue = count.isEmpty || count == "0" ? nil : count
+    }
+
+    /// Your profile picture as the Profile tab icon, like in the real app.
+    func setAvatar(_ urlString: String) {
+        guard !urlString.isEmpty, urlString != avatarURL, let url = URL(string: urlString) else { return }
+        avatarURL = urlString
+        URLSession.shared.dataTask(with: url) { [weak self] data, _, _ in
+            guard let data, let image = UIImage(data: data) else { return }
+            let plain = Self.circle(image, size: 26, ring: false)
+            let ringed = Self.circle(image, size: 26, ring: true)
+            DispatchQueue.main.async {
+                guard let item = self?.viewControllers?[3].tabBarItem else { return }
+                item.image = plain.withRenderingMode(.alwaysOriginal)
+                item.selectedImage = ringed.withRenderingMode(.alwaysOriginal)
+            }
+        }.resume()
+    }
+
+    private static func circle(_ image: UIImage, size: CGFloat, ring: Bool) -> UIImage {
+        let rect = CGRect(x: 0, y: 0, width: size, height: size)
+        return UIGraphicsImageRenderer(size: rect.size).image { _ in
+            let inset: CGFloat = ring ? 2.5 : 0
+            let photoRect = rect.insetBy(dx: inset, dy: inset)
+            if ring {
+                UIColor.label.setStroke()
+                let path = UIBezierPath(ovalIn: rect.insetBy(dx: 0.75, dy: 0.75))
+                path.lineWidth = 1.5
+                path.stroke()
+            }
+            UIBezierPath(ovalIn: photoRect).addClip()
+            image.draw(in: photoRect)
+        }
+    }
+}
+
+/// One tab: a native title bar (on Home) over Instagram's page.
+final class WebTabViewController: UIViewController, WKScriptMessageHandler, WKNavigationDelegate, WKUIDelegate {
+    private static let startPaths = ["home": "/?variant=following", "messages": "/direct/inbox/", "search": "/explore/search/", "profile": "/"]
+
+    let tab: String
+    private weak var owner: TabsViewController?
+    private var webView: WKWebView!
+    private let refresh = UIRefreshControl()
     private let statusBarBlur = UIVisualEffectView(effect: UIBlurEffect(style: .systemChromeMaterial))
+    private var showsTitleBar: Bool
+    private var showsTabBar = true
+
+    init(tab: String, owner: TabsViewController) {
+        self.tab = tab
+        self.owner = owner
+        self.showsTitleBar = tab == "home"
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
 
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .systemBackground
-        if let url = Bundle.main.url(forResource: "inject", withExtension: "js", subdirectory: "public"),
-           let source = try? String(contentsOf: url, encoding: .utf8) {
-            scriptSource = source
+        setUpTitleBar()
+        webView = makeWebView()
+        view.addSubview(webView)
+
+        // iOS 26+: the page runs under the bars (glass) while its fixed bars stay clear of them.
+        if #available(iOS 26.0, *) {
+            NSLayoutConstraint.activate([
+                webView.topAnchor.constraint(equalTo: view.topAnchor),
+                webView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            ])
+        } else {
+            NSLayoutConstraint.activate([
+                webView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+                webView.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor),
+            ])
         }
+        NSLayoutConstraint.activate([
+            webView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            webView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+        ])
+        setContentScrollView(webView.scrollView)
+
         statusBarBlur.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(statusBarBlur)
         NSLayoutConstraint.activate([
             statusBarBlur.topAnchor.constraint(equalTo: view.topAnchor),
             statusBarBlur.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             statusBarBlur.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            statusBarBlur.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            statusBarBlur.heightAnchor.constraint(equalToConstant: 0),
         ])
-        switchTo(tab: "home", path: nil)
+
+        refresh.addTarget(self, action: #selector(pullToRefresh), for: .valueChanged)
+        webView.scrollView.refreshControl = refresh
+
+        var start = Self.startPaths[tab] ?? "/"
+        if tab == "profile", let own = UserDefaults.standard.string(forKey: "profilePath"), !own.isEmpty {
+            start = own
+        }
+        if let url = URL(string: TabsViewController.base + start) {
+            webView.load(URLRequest(url: url))
+        }
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        applyChrome(animated: false)
     }
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        let statusHeight = view.window?.windowScene?.statusBarManager?.statusBarFrame.height
+            ?? view.window?.safeAreaInsets.top ?? 0
+        for constraint in statusBarBlur.constraints where constraint.firstAttribute == .height {
+            constraint.constant = statusHeight
+        }
         if #available(iOS 26.0, *) {
-            let insets = UIEdgeInsets(top: view.safeAreaInsets.top, left: 0, bottom: 0, right: 0)
-            for webView in webViews.values where webView.obscuredContentInsets != insets {
-                webView.obscuredContentInsets = insets
-            }
+            // Top: just the status bar. On Home the title bar sits over Instagram's (hidden) top bar.
+            // Bottom: the tab bar and home indicator.
+            let insets = UIEdgeInsets(top: statusHeight, left: 0, bottom: view.safeAreaInsets.bottom, right: 0)
+            if webView.obscuredContentInsets != insets { webView.obscuredContentInsets = insets }
         }
     }
 
-    // MARK: Tabs
-
-    private func switchTo(tab: String, path: String?) {
-        let webView: WKWebView
-        if let existing = webViews[tab] {
-            webView = existing
-        } else {
-            webView = makeWebView(tab: tab)
-            webViews[tab] = webView
-            let start = (path?.isEmpty == false ? path! : Self.startPaths[tab]) ?? "/"
-            if let url = URL(string: Self.base + start) {
-                webView.load(URLRequest(url: url))
-            }
-            view.setNeedsLayout()
-        }
-        currentTab = tab
-        for (name, other) in webViews {
-            other.isHidden = name != tab
-        }
-        view.bringSubviewToFront(statusBarBlur)
+    private func setUpTitleBar() {
+        let wordmark = UILabel()
+        wordmark.text = "Insta"
+        wordmark.font = UIFont(name: "SnellRoundhand-Bold", size: 30) ?? .systemFont(ofSize: 24, weight: .bold)
+        wordmark.isUserInteractionEnabled = true
+        wordmark.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(scrollToTop)))
+        navigationItem.titleView = wordmark
+        let config = UIImage.SymbolConfiguration(pointSize: 20, weight: .regular)
+        let create = UIBarButtonItem(image: UIImage(systemName: "plus.app", withConfiguration: config),
+                                     style: .plain, target: self, action: #selector(createPost))
+        create.accessibilityLabel = "Neuer Beitrag"
+        let activity = UIBarButtonItem(image: UIImage(systemName: "heart", withConfiguration: config),
+                                       style: .plain, target: self, action: #selector(openActivity))
+        activity.accessibilityLabel = "Aktivität"
+        navigationItem.leftBarButtonItem = create
+        navigationItem.rightBarButtonItem = activity
+        navigationController?.navigationBar.tintColor = .label
     }
 
-    private func makeWebView(tab: String) -> WKWebView {
+    /// Shows or hides the title bar and tab bar to match the page.
+    func applyChrome(animated: Bool) {
+        guard isViewLoaded else { return }
+        navigationController?.navigationBar.tintColor = .label
+        if navigationController?.isNavigationBarHidden == showsTitleBar {
+            navigationController?.setNavigationBarHidden(!showsTitleBar, animated: animated)
+        }
+        statusBarBlur.isHidden = showsTitleBar
+        if owner?.current === self {
+            owner?.setTabBarVisible(showsTabBar, animated: animated)
+        }
+        view.setNeedsLayout()
+    }
+
+    func retap() { run("window.__insta && window.__insta.retap()") }
+    @objc private func scrollToTop() { run("window.__insta && window.__insta.top()") }
+    @objc private func createPost() { run("window.__insta && window.__insta.create()") }
+    @objc private func openActivity() { run("window.__insta && window.__insta.go('/notifications/')") }
+
+    @objc private func pullToRefresh() {
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        webView.reload()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in self?.refresh.endRefreshing() }
+    }
+
+    private func run(_ js: String) {
+        webView?.evaluateJavaScript(js, completionHandler: nil)
+    }
+
+    private func makeWebView() -> WKWebView {
         let config = WKWebViewConfiguration()
-        config.processPool = processPool
+        config.processPool = owner?.processPool ?? WKProcessPool()
         config.websiteDataStore = .default()
         config.allowsInlineMediaPlayback = true
         config.mediaTypesRequiringUserActionForPlayback = []
         let content = config.userContentController
-        content.addUserScript(WKUserScript(source: "window.__instaNative = { tab: '\(tab)' };",
+        content.addUserScript(WKUserScript(source: "window.__instaNative = { tab: '\(tab)', chrome: true };",
                                            injectionTime: .atDocumentStart, forMainFrameOnly: true))
-        content.addUserScript(WKUserScript(source: scriptSource, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        content.addUserScript(WKUserScript(source: owner?.scriptSource ?? "", injectionTime: .atDocumentStart, forMainFrameOnly: true))
         content.add(WeakMessageHandler(self), name: "insta")
 
         let webView = WKWebView(frame: .zero, configuration: config)
-        webView.customUserAgent = Self.userAgent
+        webView.customUserAgent = TabsViewController.userAgent
         webView.navigationDelegate = self
         webView.uiDelegate = self
         webView.allowsBackForwardNavigationGestures = true
@@ -131,23 +319,8 @@ final class TabsViewController: UIViewController, WKScriptMessageHandler, WKNavi
         webView.backgroundColor = .systemBackground
         webView.scrollView.backgroundColor = .systemBackground
         webView.scrollView.contentInsetAdjustmentBehavior = .never
+        webView.scrollView.keyboardDismissMode = .interactive
         webView.translatesAutoresizingMaskIntoConstraints = false
-        view.insertSubview(webView, belowSubview: statusBarBlur)
-
-        // iOS 26+: the page runs under the status bar (blurred) while fixed bars stay below it.
-        // Older iOS: the page starts below the status bar.
-        let topAnchor: NSLayoutYAxisAnchor
-        if #available(iOS 26.0, *) {
-            topAnchor = view.topAnchor
-        } else {
-            topAnchor = view.safeAreaLayoutGuide.topAnchor
-        }
-        NSLayoutConstraint.activate([
-            webView.topAnchor.constraint(equalTo: topAnchor),
-            webView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            webView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            webView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-        ])
         return webView
     }
 
@@ -155,12 +328,31 @@ final class TabsViewController: UIViewController, WKScriptMessageHandler, WKNavi
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         guard let body = message.body as? [String: Any], let action = body["action"] as? String else { return }
-        if action == "tab", let tab = body["tab"] as? String, Self.startPaths[tab] != nil {
-            switchTo(tab: tab, path: body["path"] as? String)
+        switch action {
+        case "tab":
+            if let tab = body["tab"] as? String { owner?.select(tab: tab) }
+        case "state":
+            let header = (body["header"] as? Bool) ?? false
+            let tabbar = (body["tabbar"] as? Bool) ?? true
+            let changed = header != showsTitleBar || tabbar != showsTabBar
+            showsTitleBar = header
+            showsTabBar = tabbar
+            if changed { applyChrome(animated: true) }
+            if let unread = body["unread"] as? String { owner?.setUnread(unread) }
+            if let pic = body["pic"] as? String { owner?.setAvatar(pic) }
+            if let own = body["profilePath"] as? String, !own.isEmpty {
+                UserDefaults.standard.set(own, forKey: "profilePath")
+            }
+        default:
+            break
         }
     }
 
     // MARK: Navigation
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        refresh.endRefreshing()
+    }
 
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
@@ -170,7 +362,7 @@ final class TabsViewController: UIViewController, WKScriptMessageHandler, WKNavi
         if scheme == "about" || scheme == "blob" || scheme == "data" { decisionHandler(.allow); return }
         let host = url.host?.lowercased() ?? ""
         if (scheme == "https" || scheme == "http"),
-           Self.allowedHosts.contains(where: { host == $0 || host.hasSuffix("." + $0) }) {
+           TabsViewController.allowedHosts.contains(where: { host == $0 || host.hasSuffix("." + $0) }) {
             decisionHandler(.allow)
             return
         }

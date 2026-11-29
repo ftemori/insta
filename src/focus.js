@@ -12,6 +12,7 @@
   var SETTINGS = __SETTINGS__;
   // Set by the iPhone app: each tab is its own page that stays loaded.
   var NATIVE = window.__instaNative || null;
+  var NATIVE_CHROME = !!(NATIVE && NATIVE.chrome);
   var CSS = __CSS__;
 
   // At document start the <html> element may not exist yet.
@@ -90,6 +91,11 @@
   function targetFor(loc) {
     var path = loc.pathname;
     var params = new URLSearchParams(loc.search);
+    // The Profile tab of the iOS app opens straight on your own profile.
+    if (NATIVE && NATIVE.tab === 'profile' && isHome(path)) {
+      var own = profilePath();
+      if (own) return own;
+    }
     if (SETTINGS.followingOnlyFeed && isHome(path) && params.get('variant') !== 'following') {
       return '/?variant=following';
     }
@@ -531,11 +537,56 @@
     dismissUseAppSheets();
     glassHeader();
     hidePosts(document.body);
+    if (NATIVE_CHROME) {
+      postState();
+      return;
+    }
     buildTabbar();
     updateTabbar();
     buildHeader();
     updateHeader();
   }
+
+  // ---- iOS app: real iOS tab bar and title bar, drawn by the app itself ----
+  // The page only tells the app what to show; the app calls back into window.__insta.
+  var lastState = '';
+  function postState() {
+    var path = window.location.pathname;
+    var onHome = isHome(path);
+    flag('has-header', onHome);
+    var pic = null;
+    try { pic = localStorage.getItem('instaProfilePic'); } catch (e) {}
+    var state = {
+      action: 'state',
+      header: onHome,
+      tabbar: !(/^\/direct\/t\//.test(path) || /^\/create\//.test(path) || /^\/stories\//.test(path) || /^\/accounts\/login/.test(path)),
+      unread: String(unreadCount || ''),
+      pic: pic || '',
+      profilePath: profilePath() || ''
+    };
+    var key = JSON.stringify(state);
+    if (key === lastState) return;
+    lastState = key;
+    try { window.webkit.messageHandlers.insta.postMessage(state); } catch (e) {}
+  }
+
+  window.__insta = {
+    // Tapping the tab you're already on: back to its start page, or scroll to top.
+    retap: function () {
+      var tab = NATIVE && NATIVE.tab;
+      var rootPath = tab === 'profile' ? profilePath() : TAB_ROOT[tab];
+      var here = window.location.pathname + (tab === 'home' ? window.location.search : '');
+      if (!rootPath || here === rootPath || (tab === 'home' && isHome(window.location.pathname))) scrollToTop();
+      else navigate(rootPath);
+    },
+    create: function () {
+      learnCreate();
+      if (createTarget && document.contains(createTarget)) createTarget.click();
+      else navigate('/create/select/');
+    },
+    go: function (path) { navigate(path); },
+    top: function () { scrollToTop(); }
+  };
 
   if (enforceUrl()) return;
   pageReady = true;
