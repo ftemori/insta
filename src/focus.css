@@ -30,6 +30,14 @@ html[data-insta~="native-chrome"] body {
   padding-bottom: calc(64px + env(safe-area-inset-bottom, 34px)) !important;
 }
 
+/* iOS app, Home: the app draws its own title bar, so Instagram's top bar and the
+   space it keeps are removed completely (nothing can slide under the icons). */
+html[data-insta~="native-chrome"][data-insta~="has-header"] nav:has(header._ab15),
+html[data-insta~="native-chrome"][data-insta~="has-header"] nav:has(.insta-native-top),
+html[data-insta~="native-chrome"][data-insta~="has-header"] header._ab15 {
+  display: none !important;
+}
+
 /* ---- Reels ---- */
 html[data-insta~="hide-reels-tab"] a[href="/reels/"],
 html[data-insta~="hide-reels-tab"] a[href^="/reels/"] {

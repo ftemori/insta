@@ -236,8 +236,10 @@ final class WebTabViewController: UIViewController, WKScriptMessageHandler, WKNa
         for constraint in statusBarBlur.constraints where constraint.firstAttribute == .height {
             constraint.constant = statusHeight
         }
-        // On Home the title bar sits over Instagram's (hidden) top bar.
-        if webTop.constant != statusHeight { webTop.constant = statusHeight }
+        // On Home the page starts below the app's title bar (Instagram's own top bar is removed),
+        // elsewhere right below the status bar.
+        let top = showsTitleBar ? max(view.safeAreaInsets.top, statusHeight) : statusHeight
+        if webTop.constant != top { webTop.constant = top }
     }
 
     private func setUpTitleBar() {

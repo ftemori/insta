@@ -236,6 +236,51 @@
     }
   }
 
+  // iOS app: Instagram's own bottom bar, found by its links (it isn't always "fixed",
+  // e.g. while the page is still loading), so only the iOS tab bar shows.
+  function hideBottomBarByLinks() {
+    var explore = document.querySelectorAll('a[href^="/explore/"]');
+    for (var i = 0; i < explore.length; i++) {
+      var node = explore[i];
+      var bar = null;
+      for (var depth = 0; node && node !== document.body && depth < 14; depth++) {
+        if (node.querySelector('a[href^="/direct/"]')) {
+          var r = node.getBoundingClientRect();
+          if (r.height > 0 && r.height <= 90 && r.width >= window.innerWidth * 0.9) bar = node;
+          else break;
+        }
+        node = node.parentElement;
+      }
+      if (bar && !bar.classList.contains('insta-native-nav')) {
+        learnFromNativeNav(bar);
+        bar.classList.add('insta-native-nav');
+      }
+    }
+  }
+
+  // Videos in their own shape (e.g. 9:16) instead of a 4:5 box with black sides.
+  function fitVideos(scope) {
+    var videos = scope.querySelectorAll('article video');
+    for (var i = 0; i < videos.length; i++) {
+      var v = videos[i];
+      if (!v.videoWidth) {
+        if (!v.__instaWait) {
+          v.__instaWait = true;
+          v.addEventListener('loadedmetadata', function () { fitVideos(document); });
+        }
+        continue;
+      }
+      var want = (Math.min(v.videoHeight / v.videoWidth, 16 / 9) * 100).toFixed(3) + '%';
+      var node = v.parentElement;
+      for (var depth = 0; node && node.tagName !== 'ARTICLE' && depth < 12; depth++, node = node.parentElement) {
+        if (/padding-bottom:\s*[\d.]+%/.test(node.getAttribute('style') || '')) {
+          if (node.style.paddingBottom !== want) node.style.paddingBottom = want;
+          break;
+        }
+      }
+    }
+  }
+
   // ---- glass header: the bar fixed along the top edge ---------------------
   function glassHeader() {
     var hits = document.elementsFromPoint ? document.elementsFromPoint(window.innerWidth / 2, 4) : [];
@@ -538,7 +583,9 @@
     dismissUseAppSheets();
     glassHeader();
     hidePosts(document.body);
+    fitVideos(document.body);
     if (NATIVE_CHROME) {
+      hideBottomBarByLinks();
       postState();
       return;
     }
