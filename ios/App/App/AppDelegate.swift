@@ -166,7 +166,7 @@ final class TabsViewController: UITabBarController, UITabBarControllerDelegate {
 final class WebTabViewController: UIViewController, WKScriptMessageHandler, WKNavigationDelegate, WKUIDelegate {
     private static let startPaths = ["home": "/?variant=following", "messages": "/direct/inbox/", "search": "/explore/search/", "profile": "/"]
 
-    let tab: String
+    let tabID: String
     private weak var owner: TabsViewController?
     private var webView: WKWebView!
     private let refresh = UIRefreshControl()
@@ -175,7 +175,7 @@ final class WebTabViewController: UIViewController, WKScriptMessageHandler, WKNa
     private var showsTabBar = true
 
     init(tab: String, owner: TabsViewController) {
-        self.tab = tab
+        self.tabID = tab
         self.owner = owner
         self.showsTitleBar = tab == "home"
         super.init(nibName: nil, bundle: nil)
@@ -220,8 +220,8 @@ final class WebTabViewController: UIViewController, WKScriptMessageHandler, WKNa
         refresh.addTarget(self, action: #selector(pullToRefresh), for: .valueChanged)
         webView.scrollView.refreshControl = refresh
 
-        var start = Self.startPaths[tab] ?? "/"
-        if tab == "profile", let own = UserDefaults.standard.string(forKey: "profilePath"), !own.isEmpty {
+        var start = Self.startPaths[tabID] ?? "/"
+        if tabID == "profile", let own = UserDefaults.standard.string(forKey: "profilePath"), !own.isEmpty {
             start = own
         }
         if let url = URL(string: TabsViewController.base + start) {
@@ -304,7 +304,7 @@ final class WebTabViewController: UIViewController, WKScriptMessageHandler, WKNa
         config.allowsInlineMediaPlayback = true
         config.mediaTypesRequiringUserActionForPlayback = []
         let content = config.userContentController
-        content.addUserScript(WKUserScript(source: "window.__instaNative = { tab: '\(tab)', chrome: true };",
+        content.addUserScript(WKUserScript(source: "window.__instaNative = { tab: '\(tabID)', chrome: true };",
                                            injectionTime: .atDocumentStart, forMainFrameOnly: true))
         content.addUserScript(WKUserScript(source: owner?.scriptSource ?? "", injectionTime: .atDocumentStart, forMainFrameOnly: true))
         content.add(WeakMessageHandler(self), name: "insta")
