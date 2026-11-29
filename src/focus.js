@@ -37,6 +37,7 @@
     if (root.getAttribute('data-insta') !== value) root.setAttribute('data-insta', value);
   }
   if (SETTINGS.hideReelsTab) flag('hide-reels-tab', true);
+  if (NATIVE_CHROME) flag('native-chrome', true);
   if (SETTINGS.followingOnlyFeed) flag('following-only', true);
 
   // ---- styles -----------------------------------------------------------
@@ -562,12 +563,22 @@
       tabbar: !(/^\/direct\/t\//.test(path) || /^\/create\//.test(path) || /^\/stories\//.test(path) || /^\/accounts\/login/.test(path)),
       unread: String(unreadCount || ''),
       pic: pic || '',
-      profilePath: profilePath() || ''
+      profilePath: profilePath() || '',
+      bg: pageBackground()
     };
     var key = JSON.stringify(state);
     if (key === lastState) return;
     lastState = key;
     try { window.webkit.messageHandlers.insta.postMessage(state); } catch (e) {}
+  }
+
+  function pageBackground() {
+    var nodes = [document.body, document.documentElement];
+    for (var i = 0; i < nodes.length; i++) {
+      var m = nodes[i] && window.getComputedStyle(nodes[i]).backgroundColor.match(/rgba?\(([\d.]+),\s*([\d.]+),\s*([\d.]+)(?:,\s*([\d.]+))?/);
+      if (m && (m[4] === undefined || parseFloat(m[4]) > 0.5)) return [+m[1], +m[2], +m[3]];
+    }
+    return window.matchMedia('(prefers-color-scheme: dark)').matches ? [0, 0, 0] : [255, 255, 255];
   }
 
   window.__insta = {

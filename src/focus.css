@@ -25,6 +25,11 @@ html[data-insta~="has-tabbar"] body {
   padding-bottom: calc(70px + env(safe-area-inset-bottom, 0px)) !important;
 }
 
+/* iOS app: the real tab bar floats over the page, so leave room at the end */
+html[data-insta~="native-chrome"] body {
+  padding-bottom: calc(64px + env(safe-area-inset-bottom, 34px)) !important;
+}
+
 /* ---- Reels ---- */
 html[data-insta~="hide-reels-tab"] a[href="/reels/"],
 html[data-insta~="hide-reels-tab"] a[href^="/reels/"] {

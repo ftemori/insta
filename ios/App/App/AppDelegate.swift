@@ -170,7 +170,9 @@ final class WebTabViewController: UIViewController, WKScriptMessageHandler, WKNa
     private weak var owner: TabsViewController?
     private var webView: WKWebView!
     private let refresh = UIRefreshControl()
-    private let statusBarBlur = UIVisualEffectView(effect: UIBlurEffect(style: .systemChromeMaterial))
+    /// Fills the status bar area in the page's own background colour, like the real app.
+    private let statusBarBlur = UIView()
+    private var webTop: NSLayoutConstraint!
     private var showsTitleBar: Bool
     private var showsTabBar = true
 
@@ -190,19 +192,12 @@ final class WebTabViewController: UIViewController, WKScriptMessageHandler, WKNa
         webView = makeWebView()
         view.addSubview(webView)
 
-        // iOS 26+: the page runs under the bars (glass) while its fixed bars stay clear of them.
-        if #available(iOS 26.0, *) {
-            NSLayoutConstraint.activate([
-                webView.topAnchor.constraint(equalTo: view.topAnchor),
-                webView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-            ])
-        } else {
-            NSLayoutConstraint.activate([
-                webView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
-                webView.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor),
-            ])
-        }
+        // The page starts right below the status bar and runs all the way down,
+        // behind the floating tab bar (the page leaves room at its end).
+        webTop = webView.topAnchor.constraint(equalTo: view.topAnchor)
         NSLayoutConstraint.activate([
+            webTop,
+            webView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
             webView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             webView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
         ])
@@ -241,12 +236,8 @@ final class WebTabViewController: UIViewController, WKScriptMessageHandler, WKNa
         for constraint in statusBarBlur.constraints where constraint.firstAttribute == .height {
             constraint.constant = statusHeight
         }
-        if #available(iOS 26.0, *) {
-            // Top: just the status bar. On Home the title bar sits over Instagram's (hidden) top bar.
-            // Bottom: the tab bar and home indicator.
-            let insets = UIEdgeInsets(top: statusHeight, left: 0, bottom: view.safeAreaInsets.bottom, right: 0)
-            if webView.obscuredContentInsets != insets { webView.obscuredContentInsets = insets }
-        }
+        // On Home the title bar sits over Instagram's (hidden) top bar.
+        if webTop.constant != statusHeight { webTop.constant = statusHeight }
     }
 
     private func setUpTitleBar() {
@@ -275,7 +266,7 @@ final class WebTabViewController: UIViewController, WKScriptMessageHandler, WKNa
         if navigationController?.isNavigationBarHidden == showsTitleBar {
             navigationController?.setNavigationBarHidden(!showsTitleBar, animated: animated)
         }
-        statusBarBlur.isHidden = showsTitleBar
+        statusBarBlur.isHidden = false
         if owner?.current === self {
             owner?.setTabBarVisible(showsTabBar, animated: animated)
         }
@@ -340,6 +331,13 @@ final class WebTabViewController: UIViewController, WKScriptMessageHandler, WKNa
             if changed { applyChrome(animated: true) }
             if let unread = body["unread"] as? String { owner?.setUnread(unread) }
             if let pic = body["pic"] as? String { owner?.setAvatar(pic) }
+            if let bg = body["bg"] as? [Double], bg.count >= 3 {
+                let color = UIColor(red: bg[0] / 255, green: bg[1] / 255, blue: bg[2] / 255, alpha: 1)
+                statusBarBlur.backgroundColor = color
+                view.backgroundColor = color
+                webView.backgroundColor = color
+                webView.scrollView.backgroundColor = color
+            }
             if let own = body["profilePath"] as? String, !own.isEmpty {
                 UserDefaults.standard.set(own, forKey: "profilePath")
             }
