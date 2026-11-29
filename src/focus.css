@@ -38,6 +38,12 @@ html[data-insta~="native-chrome"][data-insta~="has-header"] header._ab15 {
   display: none !important;
 }
 
+/* iOS app: Instagram's own bottom bar, including the copy shown while a page is still
+   loading. Matched by its links, so it is gone from the very first frame. */
+html[data-insta~="native-chrome"] div:has(a[href="/"]):has(a[href^="/explore/"]):has(a[href^="/direct/"]):not(:has(article)):not(:has(main)):not(:has(header)):not(:has(input)):not(:has(canvas)) {
+  display: none !important;
+}
+
 /* ---- Reels ---- */
 html[data-insta~="hide-reels-tab"] a[href="/reels/"],
 html[data-insta~="hide-reels-tab"] a[href^="/reels/"] {

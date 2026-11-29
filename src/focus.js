@@ -239,23 +239,12 @@
   // iOS app: Instagram's own bottom bar, found by its links (it isn't always "fixed",
   // e.g. while the page is still loading), so only the iOS tab bar shows.
   function hideBottomBarByLinks() {
-    var explore = document.querySelectorAll('a[href^="/explore/"]');
-    for (var i = 0; i < explore.length; i++) {
-      var node = explore[i];
-      var bar = null;
-      for (var depth = 0; node && node !== document.body && depth < 14; depth++) {
-        if (node.querySelector('a[href^="/direct/"]')) {
-          var r = node.getBoundingClientRect();
-          if (r.height > 0 && r.height <= 90 && r.width >= window.innerWidth * 0.9) bar = node;
-          else break;
-        }
-        node = node.parentElement;
-      }
-      if (bar && !bar.classList.contains('insta-native-nav')) {
-        learnFromNativeNav(bar);
-        bar.classList.add('insta-native-nav');
-      }
-    }
+    // Hidden by CSS from the first frame; here we only read your profile link, picture and unread count.
+    var bars;
+    try {
+      bars = document.querySelectorAll('div:has(a[href="/"]):has(a[href^="/explore/"]):has(a[href^="/direct/"]):not(:has(article)):not(:has(main)):not(:has(header)):not(:has(input)):not(:has(canvas))');
+    } catch (e) { return; }
+    if (bars.length) learnFromNativeNav(bars[bars.length - 1]);
   }
 
   // Videos in their own shape (e.g. 9:16) instead of a 4:5 box with black sides.
