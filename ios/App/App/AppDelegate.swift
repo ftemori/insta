@@ -173,6 +173,10 @@ final class WebTabViewController: UIViewController, WKScriptMessageHandler, WKNa
     /// Fills the status bar area in the page's own background colour, like the real app.
     private let statusBarBlur = UIView()
     private var webTop: NSLayoutConstraint!
+    private var scrollObservation: NSKeyValueObservation?
+    private var lastOffset: CGFloat = 0
+    private var barHiddenByScroll = false
+    private var sentTopSpace: CGFloat = -1
     private var showsTitleBar: Bool
     private var showsTabBar = true
 
@@ -202,6 +206,9 @@ final class WebTabViewController: UIViewController, WKScriptMessageHandler, WKNa
             webView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
         ])
         setContentScrollView(webView.scrollView)
+        scrollObservation = webView.scrollView.observe(\.contentOffset, options: [.new]) { [weak self] scrollView, _ in
+            self?.scrolled(scrollView)
+        }
 
         statusBarBlur.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(statusBarBlur)
@@ -236,10 +243,10 @@ final class WebTabViewController: UIViewController, WKScriptMessageHandler, WKNa
         for constraint in statusBarBlur.constraints where constraint.firstAttribute == .height {
             constraint.constant = statusHeight
         }
-        // On Home the page starts below the app's title bar (Instagram's own top bar is removed),
-        // elsewhere right below the status bar.
-        let top = showsTitleBar ? max(view.safeAreaInsets.top, statusHeight) : statusHeight
-        if webTop.constant != top { webTop.constant = top }
+        // The page starts right below the status bar. On Home the title bar floats over it
+        // (the page leaves room for it at the top) and slides away while you scroll down.
+        if webTop.constant != statusHeight { webTop.constant = statusHeight }
+        sendTopSpace()
     }
 
     private func setUpTitleBar() {
@@ -247,7 +254,7 @@ final class WebTabViewController: UIViewController, WKScriptMessageHandler, WKNa
         wordmark.text = "Insta"
         wordmark.font = UIFont(name: "SnellRoundhand-Bold", size: 30) ?? .systemFont(ofSize: 24, weight: .bold)
         wordmark.isUserInteractionEnabled = true
-        wordmark.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(scrollToTop)))
+        wordmark.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(reloadFeed)))
         navigationItem.titleView = wordmark
         let config = UIImage.SymbolConfiguration(pointSize: 20, weight: .regular)
         let create = UIBarButtonItem(image: UIImage(systemName: "plus.app", withConfiguration: config),
@@ -265,8 +272,10 @@ final class WebTabViewController: UIViewController, WKScriptMessageHandler, WKNa
     func applyChrome(animated: Bool) {
         guard isViewLoaded else { return }
         navigationController?.navigationBar.tintColor = .label
-        if navigationController?.isNavigationBarHidden == showsTitleBar {
-            navigationController?.setNavigationBarHidden(!showsTitleBar, animated: animated)
+        if !showsTitleBar { barHiddenByScroll = false }
+        let hideBar = !showsTitleBar || barHiddenByScroll
+        if navigationController?.isNavigationBarHidden != hideBar {
+            navigationController?.setNavigationBarHidden(hideBar, animated: animated)
         }
         statusBarBlur.isHidden = false
         if owner?.current === self {
@@ -276,7 +285,43 @@ final class WebTabViewController: UIViewController, WKScriptMessageHandler, WKNa
     }
 
     func retap() { run("window.__insta && window.__insta.retap()") }
-    @objc private func scrollToTop() { run("window.__insta && window.__insta.top()") }
+    /// Tapping "Insta": reload the feed, like pull to refresh.
+    @objc private func reloadFeed() {
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        webView.scrollView.setContentOffset(.zero, animated: false)
+        setTitleBar(hidden: false)
+        webView.reload()
+    }
+
+    /// Title bar on Home: hides while you scroll down, comes back when you scroll up.
+    private func scrolled(_ scrollView: UIScrollView) {
+        let y = scrollView.contentOffset.y
+        let delta = y - lastOffset
+        lastOffset = y
+        guard showsTitleBar, scrollView.isTracking || scrollView.isDecelerating || y <= 0 else { return }
+        if y <= 10 {
+            setTitleBar(hidden: false)
+        } else if delta > 4 {
+            setTitleBar(hidden: true)
+        } else if delta < -4 {
+            setTitleBar(hidden: false)
+        }
+    }
+
+    private func setTitleBar(hidden: Bool) {
+        guard barHiddenByScroll != hidden, showsTitleBar else { return }
+        barHiddenByScroll = hidden
+        navigationController?.setNavigationBarHidden(hidden, animated: true)
+    }
+
+    /// Tells the page how much room to leave at the top for the title bar.
+    private func sendTopSpace() {
+        guard let bar = navigationController?.navigationBar else { return }
+        let height = bar.frame.height > 0 ? bar.frame.height : 44
+        guard height != sentTopSpace, webView != nil else { return }
+        sentTopSpace = height
+        run("document.documentElement.style.setProperty('--insta-top', '\(Int(height))px')")
+    }
     @objc private func createPost() { run("window.__insta && window.__insta.create()") }
     @objc private func openActivity() { run("window.__insta && window.__insta.go('/notifications/')") }
 
@@ -350,8 +395,15 @@ final class WebTabViewController: UIViewController, WKScriptMessageHandler, WKNa
 
     // MARK: Navigation
 
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        sentTopSpace = -1
+        sendTopSpace()
+    }
+
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         refresh.endRefreshing()
+        sentTopSpace = -1
+        sendTopSpace()
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,

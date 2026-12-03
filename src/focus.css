@@ -44,6 +44,21 @@ html[data-insta~="native-chrome"] div:has(a[href="/"]):has(a[href^="/explore/"])
   display: none !important;
 }
 
+/* iOS app, Home: room at the top for the app's title bar, which floats over the page */
+html[data-insta~="native-chrome"][data-insta~="has-header"] body {
+  padding-top: var(--insta-top, 44px) !important;
+}
+
+/* Home feed: every video in one fixed 9:16 size, set before it plays, so nothing jumps.
+   Photos keep their own size. */
+html[data-insta~="has-header"] article [style*="padding-bottom"]:has(video),
+html[data-insta~="has-header"] article:has(svg[aria-label^="Ton"], svg[aria-label^="Audio"]):not(:has(video)) [style*="padding-bottom"] {
+  padding-bottom: 177.778% !important;
+}
+html[data-insta~="has-header"] article video {
+  object-fit: cover !important;
+}
+
 /* ---- Reels ---- */
 html[data-insta~="hide-reels-tab"] a[href="/reels/"],
 html[data-insta~="hide-reels-tab"] a[href^="/reels/"] {

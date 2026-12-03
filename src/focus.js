@@ -247,68 +247,9 @@
     if (bars.length) learnFromNativeNav(bars[bars.length - 1]);
   }
 
-  // Videos in their own shape (e.g. 9:16) instead of a 4:5 box with black sides.
-  // The size is set before the video shows: from memory (posts seen before), from the
-  // preview picture, or as 9:16 (what most videos are). The real size only corrects it.
+  // Home feed videos get one fixed 9:16 size in focus.css (no size jumps); this is the
+  // label of Instagram's sound button, used for the shared sound setting below.
   var MUTE_LABEL = /^(ton|audio|sound)/i;
-  var ratioCache = {};
-  try { ratioCache = JSON.parse(sessionStorage.getItem('instaRatios') || '{}') || {}; } catch (e) {}
-  function saveRatio(id, ratio) {
-    if (!id || ratioCache[id] === ratio) return;
-    ratioCache[id] = ratio;
-    try { sessionStorage.setItem('instaRatios', JSON.stringify(ratioCache)); } catch (e) {}
-  }
-  function postId(article) {
-    var link = article.querySelector('a[href*="/p/"], a[href*="/reel/"]');
-    var m = link && (link.getAttribute('href') || '').match(/\/(?:p|reel)\/([^/?#]+)/);
-    return m ? m[1] : '';
-  }
-  function clampRatio(r) { return Math.max(0.5, Math.min(r, 16 / 9)); }
-  function fitVideos(scope) {
-    var articles = scope.querySelectorAll('article');
-    for (var i = 0; i < articles.length; i++) {
-      var art = articles[i];
-      var video = art.querySelector('video');
-      var isVideo = !!video;
-      if (!isVideo) {
-        var labels = art.querySelectorAll('svg[aria-label]');
-        for (var k = 0; k < labels.length; k++) {
-          if (MUTE_LABEL.test(labels[k].getAttribute('aria-label') || '')) { isVideo = true; break; }
-        }
-      }
-      if (!isVideo) continue;
-      var box = null;
-      var boxes = art.querySelectorAll('[style*="padding-bottom"]');
-      for (var j = 0; j < boxes.length; j++) {
-        if (/[\d.]+%/.test(boxes[j].style.paddingBottom) && (!video || boxes[j].contains(video))) { box = boxes[j]; break; }
-      }
-      if (!box) continue;
-      var id = postId(art);
-      var ratio = 0;
-      if (video && video.videoWidth) {
-        ratio = clampRatio(video.videoHeight / video.videoWidth);
-        saveRatio(id, ratio);
-      } else if (id && ratioCache[id]) {
-        ratio = ratioCache[id];
-      } else {
-        var imgs = box.querySelectorAll('img');
-        for (var n = 0; n < imgs.length; n++) {
-          if (imgs[n].complete && imgs[n].naturalWidth > 200) { ratio = clampRatio(imgs[n].naturalHeight / imgs[n].naturalWidth); break; }
-          if (!imgs[n].__instaWait) {
-            imgs[n].__instaWait = true;
-            imgs[n].addEventListener('load', function () { fitVideos(document); });
-          }
-        }
-        if (!ratio) ratio = 16 / 9;
-      }
-      if (video && !video.videoWidth && !video.__instaWait) {
-        video.__instaWait = true;
-        video.addEventListener('loadedmetadata', function () { fitVideos(document); });
-      }
-      var want = (ratio * 100).toFixed(3) + '%';
-      if (box.style.paddingBottom !== want) box.style.paddingBottom = want;
-    }
-  }
 
   // One sound setting for all videos: unmute one and the next ones play with sound,
   // mute one and they all stay muted.
@@ -655,7 +596,6 @@
     dismissUseAppSheets();
     glassHeader();
     hidePosts(document.body);
-    fitVideos(document.body);
     if (NATIVE_CHROME) {
       hideBottomBarByLinks();
       postState();
