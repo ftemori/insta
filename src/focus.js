@@ -248,27 +248,110 @@
   }
 
   // Videos in their own shape (e.g. 9:16) instead of a 4:5 box with black sides.
+  // The size is set before the video shows: from memory (posts seen before), from the
+  // preview picture, or as 9:16 (what most videos are). The real size only corrects it.
+  var MUTE_LABEL = /^(ton|audio|sound)/i;
+  var ratioCache = {};
+  try { ratioCache = JSON.parse(sessionStorage.getItem('instaRatios') || '{}') || {}; } catch (e) {}
+  function saveRatio(id, ratio) {
+    if (!id || ratioCache[id] === ratio) return;
+    ratioCache[id] = ratio;
+    try { sessionStorage.setItem('instaRatios', JSON.stringify(ratioCache)); } catch (e) {}
+  }
+  function postId(article) {
+    var link = article.querySelector('a[href*="/p/"], a[href*="/reel/"]');
+    var m = link && (link.getAttribute('href') || '').match(/\/(?:p|reel)\/([^/?#]+)/);
+    return m ? m[1] : '';
+  }
+  function clampRatio(r) { return Math.max(0.5, Math.min(r, 16 / 9)); }
   function fitVideos(scope) {
-    var videos = scope.querySelectorAll('article video');
-    for (var i = 0; i < videos.length; i++) {
-      var v = videos[i];
-      if (!v.videoWidth) {
-        if (!v.__instaWait) {
-          v.__instaWait = true;
-          v.addEventListener('loadedmetadata', function () { fitVideos(document); });
-        }
-        continue;
-      }
-      var want = (Math.min(v.videoHeight / v.videoWidth, 16 / 9) * 100).toFixed(3) + '%';
-      var node = v.parentElement;
-      for (var depth = 0; node && node.tagName !== 'ARTICLE' && depth < 12; depth++, node = node.parentElement) {
-        if (/padding-bottom:\s*[\d.]+%/.test(node.getAttribute('style') || '')) {
-          if (node.style.paddingBottom !== want) node.style.paddingBottom = want;
-          break;
+    var articles = scope.querySelectorAll('article');
+    for (var i = 0; i < articles.length; i++) {
+      var art = articles[i];
+      var video = art.querySelector('video');
+      var isVideo = !!video;
+      if (!isVideo) {
+        var labels = art.querySelectorAll('svg[aria-label]');
+        for (var k = 0; k < labels.length; k++) {
+          if (MUTE_LABEL.test(labels[k].getAttribute('aria-label') || '')) { isVideo = true; break; }
         }
       }
+      if (!isVideo) continue;
+      var box = null;
+      var boxes = art.querySelectorAll('[style*="padding-bottom"]');
+      for (var j = 0; j < boxes.length; j++) {
+        if (/[\d.]+%/.test(boxes[j].style.paddingBottom) && (!video || boxes[j].contains(video))) { box = boxes[j]; break; }
+      }
+      if (!box) continue;
+      var id = postId(art);
+      var ratio = 0;
+      if (video && video.videoWidth) {
+        ratio = clampRatio(video.videoHeight / video.videoWidth);
+        saveRatio(id, ratio);
+      } else if (id && ratioCache[id]) {
+        ratio = ratioCache[id];
+      } else {
+        var imgs = box.querySelectorAll('img');
+        for (var n = 0; n < imgs.length; n++) {
+          if (imgs[n].complete && imgs[n].naturalWidth > 200) { ratio = clampRatio(imgs[n].naturalHeight / imgs[n].naturalWidth); break; }
+          if (!imgs[n].__instaWait) {
+            imgs[n].__instaWait = true;
+            imgs[n].addEventListener('load', function () { fitVideos(document); });
+          }
+        }
+        if (!ratio) ratio = 16 / 9;
+      }
+      if (video && !video.videoWidth && !video.__instaWait) {
+        video.__instaWait = true;
+        video.addEventListener('loadedmetadata', function () { fitVideos(document); });
+      }
+      var want = (ratio * 100).toFixed(3) + '%';
+      if (box.style.paddingBottom !== want) box.style.paddingBottom = want;
     }
   }
+
+  // One sound setting for all videos: unmute one and the next ones play with sound,
+  // mute one and they all stay muted.
+  var soundOn = false;
+  try { soundOn = sessionStorage.getItem('instaSound') === 'on'; } catch (e) {}
+  var syncing = false;
+  // A tap on a video or its sound button: if that switched the sound, remember it.
+  document.addEventListener('click', function (e) {
+    if (syncing || !e.isTrusted) return;
+    var art = e.target && e.target.closest && e.target.closest('article');
+    var v = art && art.querySelector('video');
+    if (!v) return;
+    var before = v.muted;
+    setTimeout(function () {
+      if (v.muted !== before) {
+        soundOn = !v.muted;
+        try { sessionStorage.setItem('instaSound', soundOn ? 'on' : 'off'); } catch (err) {}
+      }
+    }, 150);
+  }, true);
+  function muteButtonFor(video) {
+    var art = video.closest('article') || video.parentElement;
+    if (!art) return null;
+    var labels = art.querySelectorAll('svg[aria-label]');
+    for (var i = 0; i < labels.length; i++) {
+      if (MUTE_LABEL.test(labels[i].getAttribute('aria-label') || '')) {
+        return labels[i].closest('button, [role="button"]') || labels[i].parentElement;
+      }
+    }
+    return null;
+  }
+  function applySound(v) {
+    if (!v || v.tagName !== 'VIDEO' || v.muted === !soundOn) return;
+    syncing = true;
+    var btn = muteButtonFor(v);
+    if (btn) btn.click();
+    setTimeout(function () {
+      if (v.muted === soundOn) v.muted = !soundOn; // in case the button didn't do it
+      syncing = false;
+    }, 60);
+  }
+  document.addEventListener('play', function (e) { applySound(e.target); }, true);
+  document.addEventListener('playing', function (e) { applySound(e.target); }, true);
 
   // ---- glass header: the bar fixed along the top edge ---------------------
   function glassHeader() {
