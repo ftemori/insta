@@ -45,7 +45,8 @@ Edit [`src/settings.json`](src/settings.json) and push. GitHub Actions rebuilds 
 ### Notes
 
 - The Android signing key (`android/app/insta.keystore`, password `insta-public`) is in the repo on purpose so every build installs as an update. That's fine for a personal app; don't reuse it for anything else.
-- The iPhone IPA is unsigned. Each person signs it with their own free Apple ID when installing (see INSTALL.md).
+- The iPhone IPA is unsigned. Each person signs it with their own free Apple ID when installing (see INSTALL.md). Free signing lasts 7 days; SideStore renews it on the phone, and `SigningWatch` in `AppDelegate.swift` reminds you before it runs out.
+- Each release also publishes `insta-source.json`, a SideStore source, so the iPhone can install updates by itself.
 - If Instagram changes its website and something reappears, the fix is usually one line in `src/focus.css` or `src/focus.js`.
 
 ## Develop locally (optional)

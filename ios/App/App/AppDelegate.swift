@@ -1,6 +1,7 @@
 import UIKit
 import Capacitor
 import WebKit
+import UserNotifications
 
 @UIApplicationMain
 class AppDelegate: UIResponder, UIApplicationDelegate {
@@ -91,6 +92,19 @@ final class TabsViewController: UITabBarController, UITabBarControllerDelegate {
         }
         // Load Home right away; the other tabs load the first time you open them.
         pages["home"]?.loadViewIfNeeded()
+        NotificationCenter.default.addObserver(self, selector: #selector(checkSigning),
+                                               name: UIApplication.didBecomeActiveNotification, object: nil)
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        checkSigning()
+    }
+
+    /// Reminds you to refresh Insta in SideStore before the 7-day signature runs out.
+    @objc private func checkSigning() {
+        guard view.window != nil else { return }
+        SigningWatch.check(from: self)
     }
 
     func tabBarController(_ tabBarController: UITabBarController, shouldSelect viewController: UIViewController) -> Bool {
@@ -449,5 +463,83 @@ final class WeakMessageHandler: NSObject, WKScriptMessageHandler {
     init(_ target: WKScriptMessageHandler) { self.target = target }
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         target?.userContentController(userContentController, didReceive: message)
+    }
+}
+
+// MARK: - Signing refresh
+
+/// Apple lets an app signed with a free Apple ID run for 7 days. Nothing inside an app can
+/// re-sign itself, so this watches the expiry date that comes with the signature and hands
+/// the renewal to SideStore, which re-signs Insta on the iPhone itself (no computer):
+/// - reminders 2 days and 1 day before it runs out (local notifications, no server),
+/// - a prompt when you open Insta with 2 days or less left, with a button that opens SideStore,
+/// - every launch after a refresh re-reads the new date and moves the reminders.
+enum SigningWatch {
+    private static let reminderIDs = ["insta.signing.2d", "insta.signing.1d"]
+    private static let promptKey = "signingPromptShownFor"
+    /// SideStore's URL scheme first, then AltStore's as a fallback.
+    private static let storeURLs = ["sidestore://", "altstore://"]
+
+    /// When the current signature stops working, read from the provisioning profile
+    /// that the signing tool (SideStore, Sideloadly, …) put inside the app.
+    static var expiry: Date? {
+        guard let url = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision"),
+              let data = try? Data(contentsOf: url),
+              let start = data.range(of: Data("<?xml".utf8)),
+              let end = data.range(of: Data("</plist>".utf8), in: start.lowerBound..<data.endIndex),
+              let plist = try? PropertyListSerialization.propertyList(
+                from: data.subdata(in: start.lowerBound..<end.upperBound), format: nil) as? [String: Any]
+        else { return nil }
+        return plist["ExpirationDate"] as? Date
+    }
+
+    /// Call on every launch and every return to the app.
+    static func check(from controller: UIViewController) {
+        guard let expiry else { return } // Not signed with a profile (e.g. the simulator).
+        scheduleReminders(before: expiry)
+        let left = expiry.timeIntervalSinceNow
+        guard left < 2 * 86_400 else { return }
+        // Ask at most once per signature, so it doesn't nag on every app switch.
+        let stamp = String(Int(expiry.timeIntervalSince1970))
+        guard UserDefaults.standard.string(forKey: promptKey) != stamp,
+              controller.presentedViewController == nil else { return }
+        UserDefaults.standard.set(stamp, forKey: promptKey)
+
+        let hours = max(1, Int(left / 3_600))
+        let when = hours >= 24 ? "in \(hours / 24) Tag" : "in \(hours) Stunden"
+        let alert = UIAlertController(
+            title: "Insta läuft \(when) ab",
+            message: "Apple lässt Apps mit kostenloser Apple-ID nur 7 Tage laufen. Öffne SideStore und tippe auf „Refresh All“ (LocalDevVPN muss verbunden sein). Danach läuft Insta wieder 7 Tage.",
+            preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "SideStore öffnen", style: .default) { _ in openStore() })
+        alert.addAction(UIAlertAction(title: "Später", style: .cancel))
+        controller.present(alert, animated: true)
+    }
+
+    static func openStore(_ remaining: ArraySlice<String>? = nil) {
+        let list = remaining ?? storeURLs[...]
+        guard let first = list.first, let url = URL(string: first) else { return }
+        UIApplication.shared.open(url) { opened in
+            if !opened { openStore(list.dropFirst()) }
+        }
+    }
+
+    private static func scheduleReminders(before expiry: Date) {
+        let center = UNUserNotificationCenter.current()
+        center.requestAuthorization(options: [.alert, .sound]) { granted, _ in
+            guard granted else { return }
+            center.removePendingNotificationRequests(withIdentifiers: reminderIDs)
+            for (id, daysBefore) in zip(reminderIDs, [2.0, 1.0]) {
+                let fire = expiry.addingTimeInterval(-daysBefore * 86_400)
+                let delay = fire.timeIntervalSinceNow
+                guard delay > 60 else { continue }
+                let content = UNMutableNotificationContent()
+                content.title = daysBefore > 1 ? "Insta läuft in 2 Tagen ab" : "Insta läuft morgen ab"
+                content.body = "Öffne SideStore und tippe auf „Refresh All“, dann läuft Insta wieder 7 Tage."
+                content.sound = .default
+                let trigger = UNTimeIntervalNotificationTrigger(timeInterval: delay, repeats: false)
+                center.add(UNNotificationRequest(identifier: id, content: content, trigger: trigger))
+            }
+        }
     }
 }

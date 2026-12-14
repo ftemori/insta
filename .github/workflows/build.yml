@@ -73,9 +73,20 @@ jobs:
     needs: [android, ios]
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           merge-multiple: true
+      - name: Write SideStore source (lets SideStore install updates on the iPhone)
+        env:
+          REPO: ${{ github.repository }}
+          TAG: build-${{ github.run_number }}
+        run: |
+          VERSION=$(grep -m1 'MARKETING_VERSION' ios/App/App.xcodeproj/project.pbxproj | sed 's/[^0-9.]//g')
+          SIZE=$(stat -c %s Insta.ipa)
+          DATE=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          python3 scripts/sidestore-source.py "$REPO" "$TAG" "$VERSION" "$SIZE" "$DATE" > insta-source.json
+          cat insta-source.json
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: build-${{ github.run_number }}
@@ -83,8 +94,9 @@ jobs:
           make_latest: true
           body: |
             Android: download **Insta.apk** and open it on your phone.
-            iPhone: download **Insta.ipa** and install it with Sideloadly or SideStore (see INSTALL.md).
+            iPhone: in SideStore, add the source `https://github.com/${{ github.repository }}/releases/latest/download/insta-source.json` and tap Update, or install **Insta.ipa** with Sideloadly (see INSTALL.md).
           files: |
             Insta.apk
             Insta.ipa
+            insta-source.json
             dist/insta.user.js
